@@ -82,7 +82,7 @@ config = {
     # analysis settings
     "n_realisations_max": None,                                     # set max number of realisations for analysis # possible values: None (use all realisations), integer >= 1 (larger than M: all are used)
     "cdf_x_m": [0.0, 2.3e-6, 4.7e-6, 7.0e-6, 9.3e-6, 11.6e-6],      # focal positions along x (y = 0) for the irradiance CDFs, nearest pixel is used # possible values: list of positions in m, None (no CDFs)
-    "tip_tilt_correction": False,                                    # possible values: True, False # True: every focal image is tip-tilt corrected
+    "tip_tilt_correction": True,                                    # possible values: True, False # True: every focal image is tip-tilt corrected
     "example_realisation": 0,                                       # realisation choice for example plot # possible values: integer from 0 to M-1 (larger values: last realisation of each run)
 }
 

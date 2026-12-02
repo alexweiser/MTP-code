@@ -29,7 +29,7 @@ fs.use()                                              # once, before plotting
 fig, ax = plt.subplots(figsize=fs.figsize(1.0, aspect=0.4))
 for i, (label, (x, y)) in enumerate(my_data.items()):
     ax.plot(x, y, color=fs.COLORS[i], marker=fs.MARKERS[i], label=label)
-ax.set(xlabel=r"Mean photons per pulse $\langle n \rangle$", ylabel=r"Efficiency $\eta$")
+ax.set(xlabel=r"mean number of photons per pulse $\bar n$", ylabel=r"efficiency $\eta$")
 ax.legend()
 
 fig.savefig(OUT / "efficiency_vs_mu.pdf")             # OUT: chosen by your script
@@ -59,6 +59,13 @@ stay as in the style: `\includegraphics{figures/efficiency_vs_mu}`.
   `fs.GREY` for reference lines.
 - No titles (the caption explains the figure). Panel labels: `ax.set_title("(a)")`,
   which the style puts bold at the top left.
+- Panels for different cases (one panel per turbulence case, per setting, ...): the panel
+  label is the case name, `ax.set_title(case["label"])`, bold at the top left like
+  `pdf_cases` in `px_scintillation.py`. The same case keeps the same colour in all figures.
+- Axis labels: the quantity in words (lower case), then its symbol in math mode, then the
+  unit in square brackets, e.g. `"normalised irradiance $u$"`, `"time [s]"`,
+  `r"mean number of photons per pulse $\bar n$"`, `r"height above ground [m]"`.
+  Never only the symbol; short words are fine where space is tight.
 - Images: `ax.grid(False)`. The default colormap is magma; for phase use `cmap="twilight"`.
 
 ## Font

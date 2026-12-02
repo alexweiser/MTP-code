@@ -29,9 +29,8 @@ MTP-code/
                         Saathof and Zadeh (2025). Optional tip-tilt correction.
   Single_Pixel/
     px_scintillation.py Synthetic scintillation seen by one SNSPD pixel (SQ1): p(u) and
-                        time series per case, mean click probability, pixel efficiency
-                        and efficiency ratio. Exports the time series as attenuation
-                        sequences for the VOA.
+                        time series per case; per repetition rate, mean click probability,
+                        pixel efficiency and slot errors (P_out, P_in) under scintillation.
   Plotting/             Common style for all thesis figures (see Plotting/HOWTO.md)
     thesis.mplstyle     matplotlib style
     figstyle.py         use(), figsize(), COLORS, MARKERS, GREY (look only; scripts
@@ -73,12 +72,12 @@ Usage
    c) Single pixel under scintillation (SQ1)
         python Single_Pixel/px_scintillation.py
       Main settings: cases (distribution and sigma_R2 per case), f_c_Hz, duration_s,
-      seed, pointing, eta_sde and dc_per_pulse (placeholder detector until the static
-      sweep is measured). One run takes about 6-8 s.
-      Prints the cases, the checks of the time series, the mean click probability and
-      the VOA range per case. Saves results.json, the figures pdf_cases, series_cases and
-      click_curves, and sequence_<case>.csv (t_s, u, delta_A_dB) per time series to a new
-      subfolder of Data/OUTPUT_px_scintillation/:
+      seed, pointing, sweep_dir (folder with P_click__frep_<f_rep>Hz.csv and
+      P_out__frep_<f_rep>Hz.csv; None: placeholder detector). One run takes about 10 s.
+      Prints the cases, the checks of the time series and, per repetition rate, the mean
+      click probability, the change of P_out by scintillation and the range check. Saves
+      results.json and the figures pdf_cases, series_cases and click_curves__frep_<f_rep>Hz
+      to a new subfolder of Data/OUTPUT_px_scintillation/:
         Run__fc_<f_c>Hz__pointing_<on/off>__seed_<seed>__<date_time>/
 
 
@@ -92,3 +91,5 @@ Tests
    px_scintillation.py checks itself on every run: the mean click probability for an
    exponential p(u) is compared with its closed form (self-test), and every time series
    is compared with its model (mean, scintillation index, correlation time).
+   With the placeholder detector, P_out is constant, so the "P_out change" column must be
+   about 0 (integration tolerance 1e-7): this checks the slot-error weighting.

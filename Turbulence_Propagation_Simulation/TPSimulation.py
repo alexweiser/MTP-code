@@ -82,7 +82,7 @@ config = {
     # atmosphere
     "cn2_model": "HV",                  # name of the Cn2 profile model
     "cn2_params": HV57_PARAMETERS,      # parameters of that model
-    "target_D_over_r0": 2,              # sets the turbulence strength directly; None = profile as it is, 0 = no turbulence (other values: e.g. 2, 8)
+    "target_D_over_r0": 0,              # sets the turbulence strength directly; None = profile as it is, 0 = no turbulence (other values: e.g. 2, 8)
     "layer_heights_m": [40000, 20000, 10000, 5800, 2500, 1250, 600, 100],  # phase-screen heights
     "h_ground_m": 0.0,                  # ground level (for integration)
     "h_top_m": 40000.0,                 # top of the atmosphere (for integration)
@@ -111,8 +111,8 @@ config = {
     "focal_num_airy": 32,               # half width of the focal field of view, in lambda/D (other values: 16, 24)
 
     # run settings
-    "n_realisations": 4000,                # testing: 20, production runs: 4000, no turbulence: 1
-    "master_seed": 1,                   # seeds the random generator
+    "n_realisations": 1,                # testing: 20, production runs: 4000, no turbulence: 1
+    "master_seed": 2,                   # seeds the random generator
     "output_dir": os.path.join(DATA_DIR, "OUTPUT_TPSimulation"),
 }
 

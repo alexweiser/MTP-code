@@ -7,29 +7,28 @@ AI use: Syntax, layout of the script, structure of the functions (for efficiency
 reusability), file writing and saving, phrasing of the docstrings and spelling were 
 supported by Anthropic's Claude.
 
-This script models the scintillation seen by one SNSPD pixel and weights the click
-probability of the pixel with it (SQ1). For each case, the normalised irradiance
-u = I/<I> (mean 1) follows a model distribution: log-normal or gamma-gamma with parameters
-from the Rytov variance, or negative exponential (speckle). For the log-normal and speckle
-cases, a time series u(t) is generated from low-pass filtered Gaussian noise (optionally
-multiplied with a pointing-jitter fade) and checked against the model. The static click
-curve of the pixel, interpolated from the static sweep (placeholder until measured), and
-an ideal curve with the fitted system detection efficiency are averaged over p(u). This
-gives the mean click probability, the pixel efficiency and its ratio to the static case.
-The time series are exported as attenuation sequences for the VOA (dynamic check,
-px_dynamic.py).
-The approach is inspired by R. Saathof's lecture on optical propagation (AE4900
-Spacecraft Communications, TU Delft, 2025).
+This script weights the static detection performance of one SNSPD pixel with synthetic
+scintillation. For each case, the normalised irradiance u = I/<I> (mean 1) follows a
+model distribution p(u): log-normal or gamma-gamma with parameters from the Rytov variance,
+or negative exponential (speckle); time series u(t) check the models and give the fade
+statistics. Per repetition rate, the static click probability P_click(n) and slot-error
+probability P_out(n) (placeholders until measured) are averaged over p(u). This gives the
+mean click probability, the pixel efficiency, the slot errors per click and the clicks in
+the right slot per pulse.
+
+The approach for the synthetic scintillation is inspired by R. Saathof's lecture on optical
+propagation (AE4900 Spacecraft Communications, TU Delft, 2025).
 
 Usage (from the MTP-code folder, with the virtual environment active) on macOS:
     source MTPvenv/bin/activate
     python Single_Pixel/px_scintillation.py
 
-Inputs:  settings in `config` below; static sweep (not implemented yet: placeholder)
+Inputs:  settings in `config` below; per repetition rate f_rep the static sweep P_click__frep_<f_rep>Hz.csv
+         and the slot errors P_out__frep_<f_rep>Hz.csv in config["sweep_dir"] (None: placeholder)
 Outputs: in a new subfolder of config["output_dir"] per run,
          Run__fc_<f_c>Hz__pointing_<on/off>__seed_<seed>__<date>_<time>:
          results.json (computed values and `config`), the figures pdf_cases, series_cases
-         and click_curves, and sequence_<case>.csv per time series (t_s, u, delta_A_dB)
+         and click_curves__frep_<f_rep>Hz per row.
 
 References
 Al-Habash, M. A., Andrews, L. C., & Phillips, R. L. (2001). Mathematical model for the
@@ -49,6 +48,7 @@ Downey, J. N., Chahine, Y. K., Tedder, S. A., Katz, E. J., Marsden, M. A., &
 Giggenbach, D., Shrestha, A., Moll, F., Fuchs, C., & Saucke, K. (2019). Reference power
     vectors for the optical LEO downlink channel. IEEE International Conference on Space
     Optical Systems and Applications (ICSOS). https://doi.org/10.1109/ICSOS45490.2019.8978994
+Goodman, J. W. (2015). Statistical optics (2nd ed.). Wiley.
 Goodman, J. W. (2020). Speckle phenomena in optics: Theory and applications (2nd ed.).
     SPIE Press. https://doi.org/10.1117/3.2548484
 Ivanov, H., Leitgeb, E., Pezzei, P., & Freiberger, G. (2019). Experimental
@@ -57,9 +57,6 @@ Ivanov, H., Leitgeb, E., Pezzei, P., & Freiberger, G. (2019). Experimental
 Shrestha, A., Giggenbach, D., Mustafa, A., Pacheco-Labrador, J., Ramirez, J., & Rein, F.
     (2016). Fading testbed for free-space optical communications. Proceedings of SPIE,
     9991, 999105. https://doi.org/10.1117/12.2239111
-Vasylyev, D., Vogel, W., & Semenov, A. A. (2018). Theory of atmospheric quantum channels
-    based on the law of total probability. Physical Review A, 97, 063852.
-    https://doi.org/10.1103/PhysRevA.97.063852
 Wollman, E. E., Allmaras, J. P., Beyer, A. D., Korzh, B., Runyan, M. C., Narváez, L.,
     Farr, W. H., Marsili, F., Briggs, R. M., Miles, G. J., & Shaw, M. D. (2024).
     SNSPD-based detector system for NASA's Deep Space Optical Communications project.
@@ -67,6 +64,7 @@ Wollman, E. E., Allmaras, J. P., Beyer, A. D., Korzh, B., Runyan, M. C., Narváe
 """
 import os
 import sys
+import glob
 import json
 from datetime import datetime
 
@@ -106,9 +104,8 @@ config = {
     "pointing_f_c_Hz": 10.0,        # cut-off frequency of each jitter axis # possible values: float > 0
     "pointing_psd_slope": 2,        # slope of each jitter axis # possible values: even integer >= 2
 
-    # detector (placeholder until the static sweep is measured)
-    "eta_sde": 0.8,                 # system detection efficiency: probability that one incident photon gives a click # possible values: float, 0 to 1
-    "dc_per_pulse": 1e-4,           # mean number of dark counts in the time window of one pulse (DCR x window) # possible values: float >= 0
+    # detector
+    "sweep_dir": None,              # folder with the measured files per repetition rate, P_click__frep_<f_rep>Hz.csv and P_out__frep_<f_rep>Hz.csv # possible values: None (placeholder, see static_sweeps) or a folder path
 
     # checks
     "fade_thresholds_dB": [3, 6, 10],   # fade depths for the fade statistics # possible values: list of floats > 0
@@ -118,7 +115,6 @@ config = {
     "save_figures": True,           # possible values: True, False
     "show_figures": False,          # possible values: True, False
     "figure_format": "png",         # possible values: "png", "pdf", "svg"
-    "save_sequences": True,         # time series as CSV for the VOA # possible values: True, False
 }
 
 # ---------------------------------------------------------------------------
@@ -395,10 +391,8 @@ def correlation_time(f_c_Hz, psd_slope):
 def gaussian_process(n_samples, f_c_Hz, psd_slope, sample_rate_Hz, rng, n_warmup_tau=10):
     """Standard-normal time series Z(t) with PSD Phi(f) = 1 / (1 + (f/f_c)^a).
 
-    Gaussian white noise through a Butterworth low-pass filter of order a/2, which has
-    |H(f)|^2 = Phi(f) (Chahine et al., 2023, p.5; Downey et al., 2024, p.3). The first
-    n_warmup_tau correlation times are dropped, then Z is normalised with its sample mean
-    and standard deviation.
+    Gaussian white noise through a Butterworth low-pass filter of order a/2, |H(f)|^2 = Phi(f)
+    (Chahine et al., 2023, p.5); warm-up dropped, normalised to mean 0 and variance 1.
 
     Parameters
     ----------
@@ -471,10 +465,9 @@ def scintillation_series(parameters, n_samples, f_c_Hz, psd_slope, sample_rate_H
 def pointing_series(beta_pointing, n_samples, f_c_Hz, psd_slope, sample_rate_Hz, rng):
     """Time series u_p(t) of the pointing-jitter fade, normalised to mean 1.
 
-    Gaussian beam and Gaussian jitter in two axes give a beta-distributed fade with
-    b = beta_pointing (Giggenbach et al., 2019, p.2; Downey et al., 2024, p.4). With the
-    jitter axes Z_x, Z_y from gaussian_process this is I_p = exp(-(Z_x^2 + Z_y^2) / (2 b)),
-    normalised with <I_p> = b / (b + 1) (Downey et al., 2024, p.4): u_p = I_p (b + 1) / b.
+    Beta-distributed fade of a Gaussian beam with Gaussian jitter in two axes (Giggenbach
+    et al., 2019, p.2; Downey et al., 2024, p.4): I_p = exp(-(Z_x^2 + Z_y^2) / (2 b)),
+    u_p = I_p (b + 1) / b.
 
     Parameters
     ----------
@@ -638,7 +631,7 @@ def plot_pdfs(series_by_case, parameters_by_case, config):
     for ax in axes[-1]:
         ax.set_xlabel("normalised irradiance $u$")
     for ax in axes[:, 0]:
-        ax.set_ylabel("$p(u)$")
+        ax.set_ylabel("probability density $p(u)$")
     finish_figure(fig, config, "pdf_cases")
 
 def plot_series(series_by_case, config, duration_shown_s=2.0):
@@ -665,7 +658,7 @@ def plot_series(series_by_case, config, duration_shown_s=2.0):
         i = case_names.index(name)
         ax.plot(t_s, u[:n_shown], color=fs.COLORS[i])
         ax.axhline(1.0, color=fs.GREY, linestyle="--")       # mean
-        ax.set_ylabel("$u$")
+        ax.set_ylabel("norm. irradiance $u$")
         ax.set_title(config["cases"][name]["label"])
     axes[-1].set_xlabel("time [s]")
     finish_figure(fig, config, "series_cases")
@@ -696,39 +689,78 @@ def ideal_click_probability(n_mean, eta_sde, dc_per_pulse):
 
     return p_click
 
-def load_static_sweep(path):
-    """Measured static sweep in the format of placeholder_sweep (not implemented yet)."""
-    pass
+def static_sweeps(config):
+    """Static sweeps of the pixel, one per repetition rate: measured from files or placeholder.
 
-def placeholder_sweep(eta_sde, dc_per_pulse, n_points=61):
-    """Placeholder for load_static_sweep: laser-off point and points of the ideal click curve.
-
-    Points at n = 0 (laser off) and from 1e-3 to 1e3 photons per pulse.
+    Reads P_click__frep_<f_rep>Hz.csv and, if present, P_out__frep_<f_rep>Hz.csv from
+    config["sweep_dir"] (None: ideal click curve and constant P_out). Dark counts from the
+    laser-off point, d = -ln(1 - P_dark) (Ivanov et al., 2019, Eq. 4, p.3).
 
     Parameters
     ----------
-    eta_sde : float, system detection efficiency (0 to 1)
-    dc_per_pulse : float, mean number of dark counts in the time window of one pulse
-    n_points : int, number of points (default 61, i.e. 10 per decade)
+    config : dict, settings (uses "sweep_dir")
 
     Returns
     -------
-    sweep : dict with
-        "n_mean"       : array, mean number of photons per pulse of the points; first point 0
-                         (laser off)
-        "p_click"      : array, click probability of the points
-        "dc_per_pulse" : float, mean number of dark counts in the time window of one pulse
-        "interpolator" : PCHIP interpolator of p_click over n_mean, used by
-                         measured_click_probability
+    sweeps : dict {f_rep_Hz: sweep}, sorted by f_rep, with sweep a dict with
+        "source"       : str, path of the P_click file or "placeholder"
+        "n_mean"       : array, mean number of photons per pulse; first point 0 (laser off)
+        "p_click"      : array, click probability at n_mean
+        "dc_per_pulse" : float, mean number of dark counts per pulse window
+        "interpolator" : PCHIP interpolator of p_click over n_mean
+        "p_out"        : dict {column name: PCHIP interpolator of P_out over n_mean}; empty
+                         without a P_out file
+    Raises
+    ------
+    FileNotFoundError : if config["sweep_dir"] contains no P_click file
+    ValueError : if n_mean does not start at 0 and increase, or differs between P_click and P_out
     """
-    n_mean = np.concatenate(([0.0], np.logspace(-3, 3, n_points)))   # laser-off point (n = 0) + sweep points
-    p_click = ideal_click_probability(n_mean, eta_sde, dc_per_pulse)
+    prefix, suffix = "P_click__frep_", "Hz.csv"                          # file name = prefix + f_rep + suffix
 
-    sweep = {"n_mean": n_mean,
-             "p_click": p_click,
-             "dc_per_pulse": dc_per_pulse,
-             "interpolator": interpolate.PchipInterpolator(n_mean, p_click)}   # over n_mean: includes n = 0
-    return sweep
+    # points of every row: {f_rep_Hz: (source, n_mean, p_click, p_out)}
+    rows = {}
+    if config["sweep_dir"] is None:                                       # placeholder: test input until measured
+        n_mean = np.concatenate(([0.0], np.logspace(-3, 3, 25)))          # laser-off point (n = 0) + 4 points per decade
+        p_click = ideal_click_probability(n_mean, 0.8, 1e-4)              # ideal curve; set eta_SDE = 0.8, d = 1e-4 as example
+        p_out = {"placeholder": np.full(n_mean.size, 0.01)}                    # constant slot-error probability: no time walk
+        for f_rep_Hz in [1e6, 10e6, 100e6]:                               # same curves for every row
+            rows[f_rep_Hz] = ("placeholder", n_mean, p_click, p_out)
+    else:                                                                 # measured: one file per f_rep
+        paths = glob.glob(os.path.join(config["sweep_dir"], prefix + "*" + suffix))   # all matching file names
+        if not paths:
+            raise FileNotFoundError(f"No file {prefix}<f_rep>{suffix} in {config['sweep_dir']}")
+        for path in paths:
+            f_rep_Hz = float(os.path.basename(path)[len(prefix):-len(suffix)])   # text between prefix and suffix
+            table = np.loadtxt(path, delimiter=",", skiprows=1)                  # skip the header line
+
+            # acquire p_out
+            p_out = {}                                                           # stays empty without a P_out file
+            path_out = os.path.join(config["sweep_dir"], os.path.basename(path).replace("P_click__", "P_out__"))
+            if os.path.exists(path_out):
+                with open(path_out) as f:
+                    columns = f.readline().strip().split(",")                    # header: n_mean, then the column names
+                table_out = np.loadtxt(path_out, delimiter=",", skiprows=1)
+                if table_out.shape[0] != table.shape[0] or not np.allclose(table_out[:, 0], table[:, 0], rtol=1e-5): # check same number of points and same n_mean (relative tolerance 1e-5)
+                    raise ValueError(f"{path_out}: n_mean must be the same as in {path}.")
+                for j in range(1, len(columns)):                                 # column 0 is n_mean
+                    p_out[columns[j]] = table_out[:, j]
+
+            rows[f_rep_Hz] = (path, table[:, 0], table[:, 1], p_out)             # columns n_mean, p_click; slot errors
+
+    # check, dark counts and interpolator of every row
+    sweeps = {}
+    for f_rep_Hz in sorted(rows):                                         # increasing f_rep
+        source, n_mean, p_click, p_out = rows[f_rep_Hz]
+        if n_mean[0] != 0 or np.any(np.diff(n_mean) <= 0):
+            raise ValueError(f"Sweep at f_rep = {f_rep_Hz:g} Hz: must start at n = 0 (laser off) and increase in n.")
+        sweeps[f_rep_Hz] = {"source": source,
+                            "n_mean": n_mean,
+                            "p_click": p_click,
+                            "dc_per_pulse": -np.log1p(-p_click[0]),       # d = -ln(1 - P_dark)
+                            "interpolator": interpolate.PchipInterpolator(n_mean, p_click),   # over n_mean: includes n = 0
+                            "p_out": {column: interpolate.PchipInterpolator(n_mean, values)
+                                      for column, values in p_out.items()}}                    # one interpolator per column
+    return sweeps
 
 def fit_eta_sde(n_mean, p_click, dc_per_pulse, p_max=0.1):
     """System detection efficiency from the linear part of a static sweep.
@@ -766,7 +798,7 @@ def measured_click_probability(n_mean, sweep):
     Parameters
     ----------
     n_mean : float or array, mean number of photons per pulse
-    sweep : dict from placeholder_sweep or load_static_sweep (uses "n_mean", "interpolator")
+    sweep : dict, one sweep from static_sweeps (uses "n_mean", "interpolator")
 
     Returns
     -------
@@ -781,37 +813,35 @@ def measured_click_probability(n_mean, sweep):
 # Weighting
 # ---------------------------------------------------------------------------
 
-def mean_click_probability(n_mean, parameters, click_probability):
-    """Mean click probability of the pixel under scintillation.
+def scintillation_average(n_mean, parameters, quantity):
+    """Average of a per-pulse quantity q(n) of the pixel over the scintillation.
 
-    P_mean(n) = integral_0^inf P_click(n u) p(u) du (Diament & Teich, 1970, Eq. 6, p.1491;
-    Vasylyev et al., 2018, Eq. 45 and 47, p.10), with P_click from click_probability.
-    No turbulence (sigma_I^2 = 0): P_mean = P_click(n).
+    q_mean(n) = integral_0^inf q(n u) p(u) du (Goodman, 2015, Eq. 2.4-1; Diament & Teich,
+    1970, Eq. 6, p.1491). No turbulence (sigma_I^2 = 0): q_mean = q(n).
 
     Parameters
     ----------
     n_mean : float or array, mean number of photons per pulse at the system input
     parameters : dict from case_parameters
-    click_probability : function, P_click(n) of the pixel for an array of n (ideal or
-                        measured click curve)
+    quantity : function, q(n) for an array of n (e.g. P_click, or P_click P_out)
 
     Returns
     -------
-    p_mean : array (same length as n_mean), mean click probability
+    q_mean : array (same length as n_mean), average of q under scintillation
     """
     n_mean = np.atleast_1d(np.asarray(n_mean, dtype=float))  # at least 1D, so that the loop also works for one number
 
     if parameters["sigma_I2"] == 0:                       # no turbulence: p(u) is a delta at u = 1
-        return click_probability(n_mean)
+        return quantity(n_mean)
 
-    p_mean = np.empty_like(n_mean)                        # one result per n_mean, filled in the loop
+    q_mean = np.empty_like(n_mean)                        # one result per n_mean, filled in the loop
     for i, n in enumerate(n_mean):
-        # click probability at irradiance u times how often that irradiance occurs
+        # quantity at irradiance u times how often that irradiance occurs
         def integrand(u):                                 # function of u, called by integrate.quad
-            return click_probability(n * u) * irradiance_pdf(u, parameters)
-        p_mean[i], _ = integrate.quad(integrand, 0, np.inf, epsabs=1e-7, limit=100)   # tolerance above the interpolation error
+            return quantity(n * u) * irradiance_pdf(u, parameters)
+        q_mean[i], _ = integrate.quad(integrand, 0, np.inf, epsabs=1e-7, limit=100)   # tolerance above the interpolation error
 
-    return p_mean
+    return q_mean
 
 def pixel_efficiency(n_mean, p_click, p_dark):
     """Pixel efficiency: clicks caused by light per incident photon.
@@ -834,20 +864,21 @@ def pixel_efficiency(n_mean, p_click, p_dark):
 
     return efficiency
 
-def plot_click_curves(results, config):
+def plot_click_curves(results, config, f_rep_Hz):
     """Mean click probability, pixel efficiency and efficiency ratio over n, per case.
 
     Lines: ideal click curve; markers: measured sweep.
 
     Parameters
     ----------
-    results : dict {case name: dict}, uses "n_mean", "p_mean_*", "efficiency_*", "ratio_*"
+    results : dict {case name: dict} of one row, uses "n_mean", "p_mean_*", "efficiency_*", "ratio_*"
               with * = "ideal" and "measured"
     config : dict, settings (uses "cases"; passed on to finish_figure)
+    f_rep_Hz : float, repetition rate of the row [Hz] (legend and file name)
 
     Returns
     -------
-    None; the figure is saved and/or shown by finish_figure ("click_curves")
+    None; the figure is saved and/or shown by finish_figure ("click_curves__frep_<f_rep>Hz")
     """
     panels = [("p_mean", r"mean click probability $\bar P$"),
               ("efficiency", r"pixel efficiency $\varepsilon$"),
@@ -859,21 +890,23 @@ def plot_click_curves(results, config):
         for ax, (key, ylabel) in zip(axes, panels):
             ax.plot(n_mean, results[name][key + "_ideal"], color=fs.COLORS[i], label=case["label"])
             ax.plot(n_mean, results[name][key + "_measured"], linestyle="none", marker=fs.MARKERS[i],
-                    markersize=3, markevery=5, color=fs.COLORS[i])          # every 5th point, so the lines stay visible
+                    markersize=3, color=fs.COLORS[i])                       # every sweep point
             ax.set_ylabel(ylabel)
 
     axes[0].set_yscale("log")
-    axes[0].legend(title="lines: ideal, markers: sweep")
+    for ax, letter in zip(axes, "abc"):
+        ax.set_title(f"({letter})")                         # panel labels, bold at the top left (style)
+    axes[0].legend(title=rf"$f_{{rep}}$ = {f_rep_Hz / 1e6:g} MHz" + "\nlines: ideal, markers: sweep")
     axes[-1].set_xscale("log")
     axes[-1].set_xlabel(r"mean number of photons per pulse $\bar n$")
-    finish_figure(fig, config, "click_curves")
+    finish_figure(fig, config, f"click_curves__frep_{f_rep_Hz:g}Hz")
 
 # ---------------------------------------------------------------------------
-# Export
+# Dynamic check
 # ---------------------------------------------------------------------------
 
 def relative_attenuation_dB(u):
-    """Attenuation relative to the mean that the VOA adds to play u(t).
+    """Attenuation relative to the mean that the VOA adds for a normalised irradiance u.
 
     delta_A = -10 log10(u) [dB]; A(t) = A_mean + delta_A then plays the normalised power
     vector times the mean power (Shrestha et al., 2016, p.5).
@@ -890,28 +923,13 @@ def relative_attenuation_dB(u):
 
     return delta_A_dB
 
-def export_sequence(u, delta_A_dB, name, config):
-    """Save one time series as CSV for the VOA: time, u and relative attenuation.
+def dynamic_check_levels(parameters, n_levels):
+    """Attenuation levels of one case for the stepped dynamic check with the VOA.
 
-    Parameters
-    ----------
-    u : array, normalised irradiance over time
-    delta_A_dB : array (same shape), attenuation relative to the mean [dB]
-    name : str, case name (file name sequence_<name>.csv)
-    config : dict, settings (uses "sample_rate_Hz", "run_output_dir")
-
-    Returns
-    -------
-    None
+    Not implemented yet: levels u_k from p(u), played stop-and-go as delta_A = -10 log10(u_k)
+    (relative_attenuation_dB).
     """
-    t_s = np.arange(u.size) / config["sample_rate_Hz"]                    # time axis [s]
-    table = np.column_stack((t_s, u, delta_A_dB))                         # one row per sample
-
-    os.makedirs(config["run_output_dir"], exist_ok=True)
-    path = os.path.join(config["run_output_dir"], f"sequence_{name}.csv")
-    np.savetxt(path, table, delimiter=",", header="t_s,u,delta_A_dB", comments="", fmt="%.6g")
-
-    print(f"  Sequence saved: {os.path.basename(path)}")
+    raise NotImplementedError("dynamic_check_levels: not implemented yet (lab step 5, CW51).")
 
 # ---------------------------------------------------------------------------
 # Main script
@@ -934,7 +952,7 @@ if __name__ == "__main__":
     print(f"  output folder: {config['run_output_dir']}")
     print(f"  time series:   {n_samples} samples, tau_c = {tau_c_s * 1e3:.1f} ms "
           f"({config['duration_s'] / tau_c_s:.0f} correlation times), pointing {pointing_text}")
-    print(f"  detector:      placeholder sweep (eta_SDE = {config['eta_sde']}, d = {config['dc_per_pulse']:g})")
+    print(f"  sweeps:        {config['sweep_dir'] or 'placeholder (ideal curve)'}")
 
     # parameters and time series of every case
     print("\n=== Cases ===")
@@ -977,70 +995,87 @@ if __name__ == "__main__":
             print(f"  {label:<15} {depth_dB:>3} dB {fade['fraction'] * 100:9.2f} {fade['number']:7d} {length_text:>17}")
             label = ""                                 # case name only in the first row
 
-    # click curves: sweep, fitted eta_SDE, ideal and measured curve
-    print("\n=== Click curves ===")
-    sweep = placeholder_sweep(config["eta_sde"], config["dc_per_pulse"])      # placeholder until the static sweep is measured
-    n_mean = sweep["n_mean"][1:]                                              # sweep points without the laser-off point
-    p_dark = sweep["p_click"][0]                                              # laser-off point
-    eta_sde_fit = fit_eta_sde(sweep["n_mean"], sweep["p_click"], sweep["dc_per_pulse"])
+    # click curves: one static sweep per repetition rate (row of the map), weighted for every case
+    sweeps = static_sweeps(config)                     # {f_rep_Hz: sweep}, measured or placeholder
+    row_results_by_f_rep = {}                          # {f_rep_Hz: {case name: computed values}}, for the figures
+    for f_rep_Hz, sweep in sweeps.items():
+        row = f"{f_rep_Hz:g}"                          # name of the row in results.json
+        n_mean = sweep["n_mean"][1:]                   # sweep points without the laser-off point
+        p_dark = sweep["p_click"][0]                   # laser-off point
+        eta_sde_fit = fit_eta_sde(sweep["n_mean"], sweep["p_click"], sweep["dc_per_pulse"])
 
-    def ideal(n):                                      # ideal curve with the fitted eta_SDE and the measured dark counts
-        return ideal_click_probability(n, eta_sde_fit, sweep["dc_per_pulse"])
+        def ideal(n):                                  # ideal curve of this row: fitted eta_SDE, measured dark counts
+            return ideal_click_probability(n, eta_sde_fit, sweep["dc_per_pulse"])
 
-    def measured(n):                                   # interpolated sweep
-        return measured_click_probability(n, sweep)
+        def measured(n):                               # interpolated sweep of this row
+            return measured_click_probability(n, sweep)
 
-    p_exponential = mean_click_probability(n_mean, exponential_parameters(), ideal)
-    p_formula = 1 - np.exp(-sweep["dc_per_pulse"]) / (1 + eta_sde_fit * n_mean)
-    print(f"  eta_SDE fitted to the sweep:  {eta_sde_fit:.4f}")
-    print(f"  self-test, exponential p(u):  max deviation {np.max(np.abs(p_exponential - p_formula)):.1e}")
+        p_exponential = scintillation_average(n_mean, exponential_parameters(), ideal)
+        p_formula = 1 - np.exp(-sweep["dc_per_pulse"]) / (1 + eta_sde_fit * n_mean)
+        print(f"\n=== Click curves, f_rep = {f_rep_Hz / 1e6:g} MHz ===")
+        print(f"  sweep:                        {sweep['source']}")
+        print(f"  eta_SDE fitted to the sweep:  {eta_sde_fit:.4f}, dark counts d = {sweep['dc_per_pulse']:.1e} per pulse")
+        print(f"  self-test, exponential p(u):  max deviation {np.max(np.abs(p_exponential - p_formula)):.1e}")
 
-    # mean click probability, pixel efficiency and efficiency ratio of every case
-    efficiency_static_ideal = pixel_efficiency(n_mean, ideal(n_mean), p_dark)
-    efficiency_static_measured = pixel_efficiency(n_mean, sweep["p_click"][1:], p_dark)
+        # mean click probability, pixel efficiency and efficiency ratio of every case
+        efficiency_static_ideal = pixel_efficiency(n_mean, ideal(n_mean), p_dark)
+        efficiency_static_measured = pixel_efficiency(n_mean, sweep["p_click"][1:], p_dark)
 
-    print("\n=== Mean click probability ===")
-    print(f"  {'case':<15} {'lowest r':>8} {'at n':>6} {'|measured - ideal|':>19} {'|series - ideal|':>17}")
-    for name, parameters in parameters_by_case.items():
-        p_ideal = mean_click_probability(n_mean, parameters, ideal)
-        p_measured = mean_click_probability(n_mean, parameters, measured)
-        efficiency_ideal = pixel_efficiency(n_mean, p_ideal, p_dark)
-        efficiency_measured = pixel_efficiency(n_mean, p_measured, p_dark)
-        ratio_ideal = efficiency_ideal / efficiency_static_ideal                    # fraction of the light-induced clicks that survives
-        ratio_measured = efficiency_measured / efficiency_static_measured
-        results[name].update({"n_mean": n_mean,
-                              "p_mean_ideal": p_ideal, "p_mean_measured": p_measured,
-                              "efficiency_ideal": efficiency_ideal, "efficiency_measured": efficiency_measured,
-                              "ratio_ideal": ratio_ideal, "ratio_measured": ratio_measured})
+        print(f"  {'case':<15} {'lowest r':>8} {'at n':>6} {'|measured - ideal|':>19} {'|series - ideal|':>17} {'P_out change':>15} {'n ok (<1 %)':>12}")
+        row_results = {}                               # {case name: computed values of this row}
+        for name, parameters in parameters_by_case.items():
+            p_ideal = scintillation_average(n_mean, parameters, ideal)
+            p_measured = scintillation_average(n_mean, parameters, measured)
+            efficiency_ideal = pixel_efficiency(n_mean, p_ideal, p_dark)
+            efficiency_measured = pixel_efficiency(n_mean, p_measured, p_dark)
+            ratio_ideal = efficiency_ideal / efficiency_static_ideal                    # fraction of the light-induced clicks that survives
+            ratio_measured = efficiency_measured / efficiency_static_measured
+            row_results[name] = {"eta_sde_fit": eta_sde_fit, "dc_per_pulse": sweep["dc_per_pulse"],
+                                 "n_mean": n_mean,
+                                 "p_mean_ideal": p_ideal, "p_mean_measured": p_measured,
+                                 "efficiency_ideal": efficiency_ideal, "efficiency_measured": efficiency_measured,
+                                 "ratio_ideal": ratio_ideal, "ratio_measured": ratio_measured}
+            
+            # slot errors under scintillation, per column of the P_out file (correction level, slot width)
+            row_results[name]["p_out"] = {}            # slot-error probability per click
+            row_results[name]["p_in"] = {}             # probability per pulse of a click in the right slot
+            p_out_change = []                          # per column: largest change of P_out by scintillation
+            for column, interpolator in sweep["p_out"].items():
+                def wrong_slot(n):                     # click in a wrong slot, per pulse: P_click(n)*P_out(n)
+                    return measured(n) * interpolator(np.clip(n, 0, sweep["n_mean"][-1]))   # above the highest point: last value
+                n_out = scintillation_average(n_mean, parameters, wrong_slot)
+                row_results[name]["p_out"][column] = n_out / p_measured
+                row_results[name]["p_in"][column] = p_measured - n_out
+                p_out_change.append(np.max(np.abs(n_out / p_measured - interpolator(n_mean))))
+            p_out_text = f"{max(p_out_change):.1e}" if p_out_change else "-"
 
-        series_text = "-"
-        if name in series_by_case:                     # check: time average over the series instead of p(u)
-            p_series = np.array([np.mean(ideal(n * series_by_case[name])) for n in n_mean])
-            results[name]["p_mean_series"] = p_series
-            series_text = f"{np.max(np.abs(p_series - p_ideal)):.1e}"
+            # share of pulses whose momentary flux n u lies above the highest sweep point (extrapolated there)
+            def above_sweep(n):                        # 1 above the highest sweep point, 0 inside
+                return (np.asarray(n) > sweep["n_mean"][-1]).astype(float)
+            above_range = scintillation_average(n_mean, parameters, above_sweep)
+            row_results[name]["above_range"] = above_range
+            n_ok = n_mean[above_range < 0.01]          # n with less than 1 % of the pulses above the sweep (arbitrary threshold)
+            n_ok_text = f"{n_ok.max():.3g}" if n_ok.size else "-"
 
-        print(f"  {config['cases'][name]['label']:<15} {np.min(ratio_ideal):8.3f} {n_mean[np.argmin(ratio_ideal)]:6.2g} "
-              f"{np.max(np.abs(p_measured - p_ideal)):19.1e} {series_text:>17}")
-    print("  (r = efficiency ratio of the ideal curve; differences of P_mean: maximum over n)")
+            series_text = "-"
+            if name in series_by_case:                 # check: time average over the series instead of p(u)
+                p_series = np.array([np.mean(ideal(n * series_by_case[name])) for n in n_mean])
+                row_results[name]["p_mean_series"] = p_series
+                series_text = f"{np.max(np.abs(p_series - p_ideal)):.1e}"
 
-    # attenuation sequences for the VOA
-    print("\n=== Sequences for the VOA ===")
-    print(f"  {'case':<15} {'min [dB]':>8} {'max [dB]':>8} {'range [dB]':>10}")
-    delta_A_by_case = {}                               # {case name: delta_A(t)}
-    for name, u in series_by_case.items():
-        delta_A_dB = relative_attenuation_dB(u)
-        delta_A_by_case[name] = delta_A_dB
-        results[name].update({"delta_A_min_dB": np.min(delta_A_dB), "delta_A_max_dB": np.max(delta_A_dB)})
-        print(f"  {config['cases'][name]['label']:<15} {np.min(delta_A_dB):8.1f} {np.max(delta_A_dB):8.1f} "
-              f"{np.max(delta_A_dB) - np.min(delta_A_dB):10.1f}")
+            results[name].setdefault("rows", {})[row] = row_results[name]   # results[name]["rows"][row], "rows" created at the first row
+            print(f"  {config['cases'][name]['label']:<15} {np.min(ratio_ideal):8.3f} {n_mean[np.argmin(ratio_ideal)]:6.2g} "
+                  f"{np.max(np.abs(p_measured - p_ideal)):19.1e} {series_text:>17} {p_out_text:>15} {n_ok_text:>12}")
+        row_results_by_f_rep[f_rep_Hz] = row_results
+    print("  (r = efficiency ratio of the ideal curve; differences of P_mean: maximum over n;")
+    print("   P_out change: maximum over n and columns of |P_out under scintillation - P_out at the mean flux|;")
+    print("   n ok: highest n with less than 1 % of the pulses above the highest sweep point)")
 
     # output files
     print("\n=== Output ===")
-    if config["save_sequences"]:
-        for name, u in series_by_case.items():
-            export_sequence(u, delta_A_by_case[name], name, config)
     save_results(results, config)
     plot_pdfs(series_by_case, parameters_by_case, config)
     plot_series(series_by_case, config)
-    plot_click_curves(results, config)
+    for f_rep_Hz, row_results in row_results_by_f_rep.items():
+        plot_click_curves(row_results, config, f_rep_Hz)
     print()
