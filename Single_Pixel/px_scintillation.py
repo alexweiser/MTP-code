@@ -4,8 +4,8 @@ Author: Alexander Weiser
 License: TBD
 Date: November 2026
 AI use: Syntax, layout of the script, structure of the functions (for efficiency and
-reusability), file writing and saving, phrasing of the docstrings and spelling were 
-supported by Anthropic's Claude.
+reusability), syntax and layout of the figures, file writing and saving, phrasing of
+the docstrings and spelling were supported by Anthropic's Claude.
 
 This script weights the static detection performance of one SNSPD pixel with synthetic
 scintillation. For each case, the normalised irradiance u = I/<I> (mean 1) follows a

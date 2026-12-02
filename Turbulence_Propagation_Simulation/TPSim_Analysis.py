@@ -4,8 +4,8 @@ Author: Alexander Weiser
 License: TBD
 Date: November 2026
 AI use: Syntax, layout of the script, structure of the functions (for efficiency and
-reusability), file writing and saving, phrasing of the docstrings and spelling were 
-supported by Anthropic's Claude.
+reusability), syntax and layout of the figures, file writing and saving, phrasing of
+the docstrings and spelling were supported by Anthropic's Claude.
 
 This script analyses the output of the turbulence propagation simulation in
 TPSimulation.py, one .h5 file per turbulence strength (D/r0). The statistics are
@@ -31,7 +31,7 @@ Outputs: printed per run: atmosphere table; pupil and power scintillation index 
          Strehl ratio, each with its theory value; focal / pupil power.
          Figures in a new subfolder of config["output_dir"] per run,
          Analysis_Run__model_<model>__Dr0_<D/r0 list>__M_<largest M_used>__tiptilt_<on/off>__<date>_<time>:
-         atmosphere_cn2, pupil_scintillation_convergence_Dr0_<D/r0>, focal_scintillation_maps,
+         atmosphere_cn2, pupil_scintillation_convergence, focal_scintillation_maps,
          focal_irradiance_cdfs, example_realisations_k_<k>, focal_airy_check.
          results.json in the same folder: all printed values per run plus `config`.
 
@@ -52,6 +52,7 @@ import numpy as np
 import h5py
 import matplotlib.pyplot as plt
 from matplotlib.colors import LogNorm
+from matplotlib.transforms import offset_copy
 from scipy.special import j1
 from scipy.integrate import quad
 from aotools import centre_of_gravity
@@ -60,7 +61,11 @@ import os
 import glob
 import json
 from datetime import datetime
+import sys
 from TPSimulation import get_cn2_function, slab_edges, make_optics
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "Plotting"))
+import figstyle as fs
 
 # ---------------------------------------------------------------------------
 # Configuration
@@ -266,7 +271,7 @@ def finish_figure(fig, config, name):
     if config["save_figures"]:
         os.makedirs(config["run_output_dir"], exist_ok=True)       # create folder if needed
         path = os.path.join(config["run_output_dir"], f"{name}.{config['figure_format']}")
-        fig.savefig(path, dpi=300, bbox_inches="tight")         # dpi: print resolution; tight: no empty borders
+        fig.savefig(path)
         short_path = os.path.join(*path.split(os.sep)[-3:])
         print(f"\nFigure saved to {short_path}")
 
@@ -367,10 +372,10 @@ def plot_atmosphere(atmospheres, config):
     -------
     None; the figure is saved and/or shown by finish_figure ("atmosphere_cn2")
     """
-    fig, ax = plt.subplots(figsize=(5, 6))
+    fig, ax = plt.subplots(figsize=fs.figsize(0.49, aspect=1.2))
 
     # Cn2 profile of each turbulent case
-    for D_over_r0, atmosphere in atmospheres.items():
+    for i, (D_over_r0, atmosphere) in enumerate(atmospheres.items()):
         if D_over_r0 == 0:                                       # no turbulence: Cn2 = 0, not visible on a log axis
             continue
         h_top_m = atmosphere["edges_m"][-1]                      # last slab boundary = top of the atmosphere
@@ -378,26 +383,24 @@ def plot_atmosphere(atmospheres, config):
         # build label for Cn2 model with parameters
         params_text = ", ".join(f"{key} = {value:.3g}"
                                 for key, value in atmosphere["cn2_params"].items())
-        label = f"{atmosphere['cn2_model']} ({params_text}), D/r0 = {D_over_r0:.0f}"  # to not print parameters, exclude "({params_text})"
-        ax.plot(atmosphere["cn2_function"](height_grid_m), height_grid_m, label=label)
+        label = f"{atmosphere['cn2_model']} ({params_text}), $D/r_0 = {D_over_r0:g}$"  # to not print parameters, exclude "({params_text})"
+        ax.plot(atmosphere["cn2_function"](height_grid_m), height_grid_m, color=fs.COLORS[i], label=label)
 
     # phase screens (solid) and slab boundaries (dashed), identical for all cases
     first = list(atmospheres.values())[0]                        # choose any since it's the same for all
     for i, h in enumerate(first["layer_heights_sorted_m"]):
-        ax.axhline(h, color="grey", linewidth=0.8,
+        ax.axhline(h, color=fs.GREY, linewidth=0.8,
                    label="phase screen" if i == 0 else None)     # label only once, for the legend
     for i, edge in enumerate(first["edges_m"][1:]):              # skip the ground (0 m): not on a log axis
-        ax.axhline(edge, color="grey", linewidth=0.8, linestyle="--",
+        ax.axhline(edge, color=fs.GREY, linewidth=0.8, linestyle="--",
                    label="slab boundary" if i == 0 else None)
 
     ax.set_xscale("log")
     ax.set_yscale("log")
-    ax.set_xlabel("$C_n^2$ [m$^{-2/3}$]")
+    ax.set_xlabel(r"structure parameter $C_n^2$ [m$^{-2/3}$]")
     ax.set_ylabel("height above ground [m]")
     ax.set_xlim(1e-20, None)                                     # cut the negligible Cn2 near the top
-    ax.set_title("Simulated Cn2 profiles")
     ax.legend()
-    fig.tight_layout()
     finish_figure(fig, config, "atmosphere_cn2")
 
 # ---------------------------------------------------------------------------
@@ -701,8 +704,8 @@ def scintillation_index_strong(sigma_R2):
     sigma_I2 = np.exp(term_1 + term_2) - 1
     return sigma_I2
 
-def plot_scintillation_convergence(sigma_I2_m, sigma_R2, D_over_r0, config):
-    """Pupil scintillation index against the number of realisations.
+def plot_scintillation_convergence(traces, config):
+    """Pupil scintillation index against the number of realisations, one panel per turbulent run.
 
     Shows how the pupil scintillation index over the aperture mask changes as
     realisations are added, compared with the weak-fluctuation value (Andrews &
@@ -711,32 +714,36 @@ def plot_scintillation_convergence(sigma_I2_m, sigma_R2, D_over_r0, config):
 
     Parameters
     ----------
-    sigma_I2_m : array (M_used,), from accumulate_intensity_sums ("sigma_I2_pupil_m")
-    sigma_R2 : float, Rytov variance from rytov_variance
-    D_over_r0 : float, turbulence strength of the run (for title and file name)
-    config : dict, analysis settings (passed on to finish_figure)
+    traces : dict {D/r0: (sigma_I2_m, sigma_R2)}, sigma_I2_m from accumulate_intensity_sums
+             ("sigma_I2_pupil_m"), sigma_R2 from rytov_variance
+    config : dict, analysis settings (uses "D_over_r0_cases"; passed on to finish_figure)
 
     Returns
     -------
     None; the figure is saved and/or shown by finish_figure
     """
-    m = np.arange(1, len(sigma_I2_m) + 1)                     # number of realisations (until M_used)
+    fig, axes = plt.subplots(1, len(traces), figsize=fs.figsize(1.0, aspect=0.4), squeeze=False)
 
-    fig, ax = plt.subplots(figsize=(6, 4))
-    ax.plot(m, sigma_I2_m, marker=".", label="simulation")    # simulated trace
-    ax.axhline(sigma_R2, color="grey", linestyle="--",
-               label="theory, weak turbulence")               # horizontal line at sigma_R^2 (weak)
-    ax.axhline(scintillation_index_strong(sigma_R2), color="grey", linestyle=":",
-               label="theory, moderate-to-strong turbulence") # horizontal line at sigma_I^2 (moderate - strong)
+    for ax, (D_over_r0, (sigma_I2_m, sigma_R2)) in zip(axes[0], traces.items()):
+        i = config["D_over_r0_cases"].index(D_over_r0)
+        m = np.arange(1, len(sigma_I2_m) + 1)                     # number of realisations (until M_used)
 
-    ax.xaxis.set_major_locator(plt.MaxNLocator(integer=True))
-    ax.set_xlim(1, len(sigma_I2_m))
-    ax.set_xlabel("number of realisations M")
-    ax.set_ylabel(r"pupil $\sigma_I^2$ (mean over aperture)")
-    ax.set_title(f"Convergence of the pupil scintillation index, D/r0 = {D_over_r0}")
-    ax.legend()
-    fig.tight_layout()
-    finish_figure(fig, config, f"pupil_scintillation_convergence_Dr0_{D_over_r0}")
+        ax.plot(m, sigma_I2_m, color=fs.COLORS[i], label="simulation")   # simulated trace
+        weak = ax.axhline(sigma_R2, color=fs.GREY, linestyle="--",
+                          label="theory, weak turbulence")               # horizontal line at sigma_R^2 (weak)
+        strong = ax.axhline(scintillation_index_strong(sigma_R2), color=fs.GREY, linestyle=":",
+                            label="theory, moderate-to-strong turbulence") # horizontal line at sigma_I^2 (moderate - strong)
+        weak.set_transform(offset_copy(weak.get_transform(), fig=fig, y=1, units="points"))
+        strong.set_transform(offset_copy(strong.get_transform(), fig=fig, y=-1, units="points"))
+
+        ax.xaxis.set_major_locator(plt.MaxNLocator(nbins=4, integer=True))
+        ax.set_xlim(1, len(sigma_I2_m))
+        ax.set_xlabel(r"number of realisations $M$")
+        ax.set_title(rf"$\boldsymbol{{D/r_0 = {D_over_r0:g}}}$")
+
+    axes[0, 0].set_ylabel(r"pupil scintillation index $\sigma_I^2$")
+    axes[0, 0].legend()
+    finish_figure(fig, config, "pupil_scintillation_convergence")
 
 def power_scintillation_index(run, M_used):
     """Scintillation index of the total received power from the simulation.
@@ -921,7 +928,7 @@ def plot_focal_scintillation_maps(scint_focal_maps, runs, config):
     None; the figure is saved and/or shown by finish_figure
     """
     n_cases = len(scint_focal_maps)
-    fig, axes = plt.subplots(1, n_cases, figsize=(4.5 * n_cases, 4))
+    fig, axes = plt.subplots(1, n_cases, figsize=fs.figsize(1.0, aspect=0.32))
     axes = np.atleast_1d(axes)                                   # also a list for a single case
 
     for i, (ax, (D_over_r0, scint_focal_map)) in enumerate(zip(axes, scint_focal_maps.items())):
@@ -932,16 +939,16 @@ def plot_focal_scintillation_maps(scint_focal_maps, runs, config):
 
         im = ax.imshow(scint_focal_map, origin="lower", vmin=0, vmax=2,
                        extent=[x_lD[0], x_lD[-1], x_lD[0], x_lD[-1]])
-        fig.colorbar(im, ax=ax, label=r"$\sigma_I^2$")
+        ax.grid(False)
 
         ax.set_xlim(-10, 10)                                     # zoom
         ax.set_ylim(-10, 10)
-        ax.set_xlabel(r"$x$ [$\lambda f / D$]")
-        ax.set_ylabel(r"$y$ [$\lambda f / D$]")
-        ax.set_title(f"({'abcdefgh'[i]}) D/r0 = {D_over_r0}, M = {run['M_used']}")   # panel letter
+        ax.set_xlabel(r"position $x$ [$\lambda f / D$]")
+        if i == 0:
+            ax.set_ylabel(r"position $y$ [$\lambda f / D$]")
+        ax.set_title(rf"$\boldsymbol{{D/r_0 = {D_over_r0:g}}}$")
 
-    fig.suptitle(f"Focal-plane scintillation index, {tip_tilt_texts(config)['title']}")
-    fig.tight_layout()
+    fig.colorbar(im, ax=axes, label=r"focal scintillation index $\sigma_I^2$")
     finish_figure(fig, config, "focal_scintillation_maps")
 
 def cdf_pixel_indices(run, config):
@@ -1002,8 +1009,8 @@ def plot_irradiance_cdfs(cdfs, runs, config):
 
     One curve per position in config["cdf_x_m"], to compare with Saathof and
     Zadeh (2025, Fig. 4, p.5): log-log axes with their ranges, normalised
-    irradiance 1e-3 to 10 and probability 1e-3 to 1. The title states whether
-    tip-tilt correction is applied (their figure has it on). D/r0 = 0 is skipped
+    irradiance 1e-3 to 10 and probability 1e-3 to 1. The output folder name states
+    whether tip-tilt correction is applied (their figure has it on). D/r0 = 0 is skipped
     (one realisation, no distribution).
 
     Parameters
@@ -1019,23 +1026,21 @@ def plot_irradiance_cdfs(cdfs, runs, config):
     """
     turbulent_cdfs = {D_over_r0: cdf for D_over_r0, cdf in cdfs.items() if D_over_r0 > 0}               # dict comprehension
 
-    fig, axes = plt.subplots(1, len(turbulent_cdfs), figsize=(5 * len(turbulent_cdfs), 4))
+    fig, axes = plt.subplots(1, len(turbulent_cdfs), figsize=fs.figsize(1.0, aspect=0.4))
     axes = np.atleast_1d(axes)
 
     for i, (ax, (D_over_r0, (I_sorted, probability))) in enumerate(zip(axes, turbulent_cdfs.items())):  # loop: over cases
         for n, x_m in enumerate(config["cdf_x_m"]):                                                     # loop: one curve per pixel position
-            ax.loglog(I_sorted[:, n], probability, label=f"x = {x_m * 1e6:.1f} µm")
+            ax.loglog(I_sorted[:, n], probability, label=f"$x$ = {x_m * 1e6:.1f} µm")
 
         ax.set_xlim(1e-3, 1e1)
         ax.set_ylim(1e-3, 1)
-        ax.set_xlabel("normalised irradiance")
-        ax.set_ylabel("probability")
-        ax.grid(True, which="both")
-        ax.legend()
-        ax.set_title(f"({'abcdefgh'[i]}) D/r0 = {D_over_r0}, M = {runs[D_over_r0]['M_used']}")
+        ax.set_xlabel(r"normalised irradiance $I / \langle I \rangle$")
+        if i == 0:
+            ax.set_ylabel("cumulative probability (CDF)")
+            ax.legend()
+        ax.set_title(rf"$\boldsymbol{{D/r_0 = {D_over_r0:g}}}$")
 
-    fig.suptitle(f"Irradiance CDFs at the focal pixels, {tip_tilt_texts(config)['title']}")
-    fig.tight_layout()
     finish_figure(fig, config, "focal_irradiance_cdfs")
 
 # ---------------------------------------------------------------------------
@@ -1043,9 +1048,9 @@ def plot_irradiance_cdfs(cdfs, runs, config):
 # ---------------------------------------------------------------------------
 
 def plot_example_realisations(examples, runs, config):
-    """Pupil and focal plane of one realisation per run, one row per run.
+    """Pupil and focal plane of one realisation per run, one column per run.
 
-    Columns: |E|^2 and np.angle(E) in the pupil (nan outside aperture_mask), focal
+    Rows: |E|^2 and np.angle(E) in the pupil (nan outside aperture_mask), focal
     intensity linear and logarithmic. The focal intensity is divided by the on-axis
     intensity of the D/r0 = 0 image (as for the Strehl ratio, Andrews & Phillips, 2005,
     p.407), so the run with D/r0 = 0 is needed. The pupil intensity has one colour
@@ -1074,10 +1079,9 @@ def plot_example_realisations(examples, runs, config):
     I_pupil_max = max(np.max(np.abs(fields["pupil_field_k"][aperture_mask(runs[D_over_r0])]) ** 2)
                       for D_over_r0, fields in examples.items())
 
-    letters = "abcdefghijklmnopqrstuvwxyz"  # panel letters
-    fig, axes = plt.subplots(len(examples), 4, figsize=(18, 4 * len(examples)), squeeze=False)
+    fig, axes = plt.subplots(4, len(examples), figsize=fs.figsize(1.0, aspect=0.88), layout="compressed", squeeze=False)
 
-    for row, (D_over_r0, fields) in enumerate(examples.items()):  # loops over runs
+    for column, (D_over_r0, fields) in enumerate(examples.items()):  # loops over runs
         run = runs[D_over_r0]
         settings = run["settings"]
         mask = aperture_mask(run)
@@ -1092,41 +1096,46 @@ def plot_example_realisations(examples, runs, config):
         phase_rad = np.where(mask, np.angle(fields["pupil_field_k"]), np.nan)  # np.angle gives phase of each complex value in rad
         I_focal_norm = np.abs(fields["focal_field_k"]) ** 2 / I_focal_ref
 
-        ax = axes[row]
+        ax = axes[:, column]
         # pupil panel
         im = ax[0].imshow(I_pupil, origin="lower", extent=pupil_extent, vmin=0, vmax=I_pupil_max)
-        fig.colorbar(im, ax=ax[0], label="intensity (plane wave = 1)")
+        last_column = column == len(examples) - 1
+        fig.colorbar(im, ax=ax[0], label=r"pupil intensity $I$" if last_column else "")
         # phase panel
         im = ax[1].imshow(phase_rad, origin="lower", extent=pupil_extent, cmap="twilight",
                           vmin=-np.pi, vmax=np.pi)
-        fig.colorbar(im, ax=ax[1], label="phase [rad]")
+        fig.colorbar(im, ax=ax[1], label=r"phase $\phi$ [rad]" if last_column else "")
         # linear focal panel
-        im = ax[2].imshow(I_focal_norm, origin="lower", extent=focal_extent, cmap="hot", vmin=0)
-        fig.colorbar(im, ax=ax[2], label=r"$I / I_0(0)$")
+        im = ax[2].imshow(I_focal_norm, origin="lower", extent=focal_extent, vmin=0)
+        fig.colorbar(im, ax=ax[2], label=r"intensity $I / I_0(0)$" if last_column else "")
         # log focal panel
-        im = ax[3].imshow(I_focal_norm, origin="lower", extent=focal_extent, cmap="hot",
+        im = ax[3].imshow(I_focal_norm, origin="lower", extent=focal_extent,
                           norm=LogNorm(vmin=1e-6, vmax=1))
-        fig.colorbar(im, ax=ax[3], label=r"$I / I_0(0)$")
+        fig.colorbar(im, ax=ax[3], label=r"intensity $I / I_0(0)$" if last_column else "")
 
-        phase_title = "pupil phase (before tip-tilt mirror)" if config["tip_tilt_correction"] else "pupil phase"
-        titles = ["pupil intensity", phase_title, "focal intensity", "focal intensity (log)"]
+        ax[0].set_title(rf"$\boldsymbol{{D/r_0 = {D_over_r0:g}}}$", loc="center", fontsize=10)
         for col in range(4):
-            ax[col].set_title(f"({letters[4 * row + col]}) {titles[col]}")
-        ax[0].text(-0.35, 0.5, f"D/r0 = {D_over_r0}\nk = {fields['k']}", transform=ax[0].transAxes,
-                   rotation=90, ha="center", va="center", fontsize=16, fontweight="bold")   # row heading
+            ax[col].grid(False)
         for col in [0, 1]:
             ax[col].set_xlim(-settings["D_rx_m"] / 2, settings["D_rx_m"] / 2)  # zoom pupil panel to +- D / 2
             ax[col].set_ylim(-settings["D_rx_m"] / 2, settings["D_rx_m"] / 2)
-            ax[col].set_xlabel(r"$x$ [m]")
-            ax[col].set_ylabel(r"$y$ [m]")
         ax[2].set_xlim(-10, 10)  # zoom linear focal panel to +- 10 lambda f / D
         ax[2].set_ylim(-10, 10)
-        for col in [2, 3]:
-            ax[col].set_xlabel(r"$x$ [$\lambda f / D$]")
-            ax[col].set_ylabel(r"$y$ [$\lambda f / D$]")
 
-    fig.suptitle(f"Single realisations, {tip_tilt_texts(config)['title']}")
-    fig.tight_layout()
+        ax[1].set_xlabel(r"position $x$ [m]")
+        ax[3].set_xlabel(r"position $x$ [$\lambda f / D$]")
+
+    for row in [0, 1]:
+        axes[row, 0].set_ylabel(r"position $y$ [m]")
+    for row in [2, 3]:
+        axes[row, 0].set_ylabel(r"position $y$ [$\lambda f / D$]")
+
+    row_labels = ["pupil intensity", "pupil phase", "focal intensity", "focal intensity (log)"]
+    for row, row_label in enumerate(row_labels):
+        axes[row, 0].annotate(row_label, xy=(0, 0.5), xycoords=axes[row, 0].yaxis.label,
+                              xytext=(-4, 0), textcoords="offset points", rotation=90,
+                              ha="right", va="center", fontweight="bold", fontsize=10)
+
     finish_figure(fig, config, f"example_realisations_k_{config['example_realisation']}")
 
 def airy_disk(x_lD):
@@ -1185,24 +1194,27 @@ def plot_airy_check(examples, runs, config):
 
     x_theory_lD = np.linspace(0, x_lD[-1], 5000)  # grid for theory curve
 
-    fig, ax = plt.subplots(figsize=(6, 4))
-    ax.semilogy(x_lD[i_0:], I_cut[i_0:], "o", markersize=3, label="simulation, D/r0 = 0")
-    ax.semilogy(x_theory_lD, airy_disk(x_theory_lD), label="Airy disk (theory)")
+    i = config["D_over_r0_cases"].index(0)
+
+    fig, ax = plt.subplots(figsize=fs.figsize(0.49, aspect=0.75))
+    ax.semilogy(x_lD[i_0:], I_cut[i_0:], linestyle="none", marker=fs.MARKERS[i], color=fs.COLORS[i],
+                label="simulation, $D/r_0 = 0$")
+    ax.semilogy(x_theory_lD, airy_disk(x_theory_lD), color=fs.GREY, label="Airy disk (theory)")
 
     ax.set_xlim(0, 10)  # zoom to 0-10 lambda f / D
     ax.set_ylim(1e-6, 1.5)
 
-    ax.set_xlabel(r"$x$ [$\lambda f / D$], $y = 0$")
-    ax.set_ylabel(r"$I / I(0)$")
-    ax.set_title("Focal plane without turbulence: simulation and Airy disk")
+    ax.set_xlabel(r"position $x$ at $y = 0$ [$\lambda f / D$]")
+    ax.set_ylabel(r"norm. focal intensity $I / I(0)$")
     ax.legend()
-    fig.tight_layout()
     finish_figure(fig, config, "focal_airy_check")
 
 # ---------------------------------------------------------------------------
 # Main script
 # ---------------------------------------------------------------------------
 if __name__ == "__main__":
+
+    fs.use()
 
     print("\n=== Atmosphere ===")
     atmospheres = {}                                   # {D/r0: atmosphere dict}
@@ -1234,6 +1246,7 @@ if __name__ == "__main__":
 
     print("\n=== Pupil statistics ===")
     all_sums = {}                                      # {D/r0: sums}, kept for the focal plane
+    traces = {}                                        # {D/r0: (sigma_I2_m, sigma_R2)}, for the convergence figure
     for D_over_r0 in config["D_over_r0_cases"]:
         print(f"\n--- D/r0 = {D_over_r0} ---")
         run = runs[D_over_r0]
@@ -1264,9 +1277,12 @@ if __name__ == "__main__":
                                    "irradiance_flux_variance": float(sigma_P2_theory)})
 
         if D_over_r0 > 0:                              # no turbulence: trace is 0, nothing to plot
-            plot_scintillation_convergence(sums["sigma_I2_pupil_m"], sigma_R2, D_over_r0, config)
+            traces[D_over_r0] = (sums["sigma_I2_pupil_m"], sigma_R2)
 
         all_sums[D_over_r0] = sums
+
+    if traces:
+        plot_scintillation_convergence(traces, config)
 
     print("\n=== Focal-plane statistics ===")
     mean_focal_images = {}                             # {D/r0: mean focal image}
