@@ -31,6 +31,10 @@ MTP-code/
     px_scintillation.py Synthetic scintillation seen by one SNSPD pixel (SQ1): p(u) and
                         time series per case; per repetition rate, mean click probability,
                         pixel efficiency and slot errors (P_out, P_in) under scintillation.
+  Drivers/              Instrument drivers (drv_<device>.py), not in this repository
+                        (git-ignored: they contain lab network details). Lab scripts
+                        (e.g. the VOA playback in Single_Pixel/) import them, so they
+                        only run where Drivers/ exists, i.e. on the QuPSI lab PC.
   Plotting/             Common style for all thesis figures (see Plotting/HOWTO.md)
     thesis.mplstyle     matplotlib style
     figstyle.py         use(), figsize(), COLORS, MARKERS, GREY (look only; scripts
