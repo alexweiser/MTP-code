@@ -4,7 +4,7 @@ MTP-code
 Python code for the Master Thesis Project (Applied Physics, TU Delft):
 "Effects of Atmospheric Turbulence on the Detection Performance and Throughput
 of an SNSPD Array for Laser Satellite Communication".
-Contains simulations, analysis scripts and (later) instrument control.
+Contains simulations and analysis scripts.
 
 
 Owner and point of contact

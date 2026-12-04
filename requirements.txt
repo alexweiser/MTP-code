@@ -23,6 +23,8 @@ pillow==12.3.0
 pyerfa==2.0.1.5
 pyparsing==3.3.3
 python-dateutil==2.9.0.post0
+PyVISA==1.16.2
+PyVISA-py==0.8.1
 PyYAML==6.0.3
 scipy==1.18.1
 semantic-version==2.10.0

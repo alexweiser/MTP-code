@@ -78,7 +78,9 @@ import figstyle as fs
 # ---------------------------------------------------------------------------
 # Configuration
 # ---------------------------------------------------------------------------
-DATA_DIR = "/Users/alexanderweiser/Documents/TUDelft/MTP/MTP-Workplace/MTP-code/Data"    # data folder
+
+#DATA_DIR = "/Users/alexanderweiser/Documents/TUDelft/MTP/MTP-Workplace/MTP-code/Data"    # data folder
+DATA_DIR = "/Volumes/U-Alexander_Weiser/data"    # data folder
 
 config = {
     # cases (default values)
@@ -888,7 +890,8 @@ def plot_click_curves(results, config, f_rep_Hz):
     for i, (name, case) in enumerate(config["cases"].items()):  # i: fixed colour of the case
         n_mean = results[name]["n_mean"]
         for ax, (key, ylabel) in zip(axes, panels):
-            ax.plot(n_mean, results[name][key + "_ideal"], color=fs.COLORS[i], label=case["label"])
+            ax.plot(n_mean, results[name][key + "_ideal"], color=fs.COLORS[i],
+                    label=rf"{case['label']}; $\sigma_I^2$ = {case_parameters(case)['sigma_I2']:.3g}")
             ax.plot(n_mean, results[name][key + "_measured"], linestyle="none", marker=fs.MARKERS[i],
                     markersize=3, color=fs.COLORS[i])                       # every sweep point
             ax.set_ylabel(ylabel)
