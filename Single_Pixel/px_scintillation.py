@@ -27,8 +27,10 @@ Inputs:  settings in `config` below; per repetition rate f_rep the static sweep 
          and the slot errors P_out__frep_<f_rep>Hz.csv in config["sweep_dir"] (None: placeholder)
 Outputs: in a new subfolder of config["output_dir"] per run,
          Run__fc_<f_c>Hz__pointing_<on/off>__seed_<seed>__<date>_<time>:
-         results.json (computed values and `config`), the figures pdf_cases, series_cases
-         and click_curves__frep_<f_rep>Hz per row.
+         results.json (computed values and `config`), the figures pdf_cases, series_cases,
+         click_curves__frep_<f_rep>Hz per row and live__<case>__n_<n>__frep_<f_rep>Hz per time
+         series; sequence_<case>.csv per time series
+         (t_s, u, delta_A_dB) for the VOA if config["save_sequences"].
 
 References
 Al-Habash, M. A., Andrews, L. C., & Phillips, R. L. (2001). Mathematical model for the
@@ -79,8 +81,8 @@ import figstyle as fs
 # Configuration
 # ---------------------------------------------------------------------------
 
-#DATA_DIR = "/Users/alexanderweiser/Documents/TUDelft/MTP/MTP-Workplace/MTP-code/Data"    # data folder
-DATA_DIR = "/Volumes/U-Alexander_Weiser/data"    # data folder
+DATA_DIR = "/Users/alexanderweiser/Documents/TUDelft/MTP/MTP-Workplace/MTP-code/Data"    # data folder
+#DATA_DIR = "/Volumes/U-Alexander_Weiser/data"    # data folder
 
 config = {
     # cases (default values)
@@ -109,11 +111,16 @@ config = {
     # detector
     "sweep_dir": None,              # folder with the measured files per repetition rate, P_click__frep_<f_rep>Hz.csv and P_out__frep_<f_rep>Hz.csv # possible values: None (placeholder, see static_sweeps) or a folder path
 
+    # live view
+    "live_n_mean": 2.0,             # mean number of photons per pulse for the live view # possible values: float > 0, inside the sweep
+    "live_f_rep_Hz": 1e6,           # row of the map for the live view # possible values: one of the f_rep rows (placeholder: 1e6, 10e6, 100e6)
+
     # checks
     "fade_thresholds_dB": [3, 6, 10],   # fade depths for the fade statistics # possible values: list of floats > 0
 
     # output
     "output_dir": os.path.join(DATA_DIR, "OUTPUT_px_scintillation"),   # each run saves in a subfolder Run__fc_<f_c>Hz__pointing_<on/off>__seed_<seed>__<date>_<time> # possible values: any folder path (created if missing)
+    "save_sequences": True,         # time series u(t) and attenuation delta_A(t) as CSV for the VOA # possible values: True, False
     "save_figures": True,           # possible values: True, False
     "show_figures": False,          # possible values: True, False
     "figure_format": "png",         # possible values: "png", "pdf", "svg"
@@ -721,7 +728,8 @@ def static_sweeps(config):
 
     # points of every row: {f_rep_Hz: (source, n_mean, p_click, p_out)}
     rows = {}
-    if config["sweep_dir"] is None:                                       # placeholder: test input until measured
+    # placeholder: test input until measured
+    if config["sweep_dir"] is None:
         n_mean = np.concatenate(([0.0], np.logspace(-3, 3, 25)))          # laser-off point (n = 0) + 4 points per decade
         p_click = ideal_click_probability(n_mean, 0.8, 1e-4)              # ideal curve; set eta_SDE = 0.8, d = 1e-4 as example
         p_out = {"placeholder": np.full(n_mean.size, 0.01)}                    # constant slot-error probability: no time walk
@@ -882,7 +890,7 @@ def plot_click_curves(results, config, f_rep_Hz):
     -------
     None; the figure is saved and/or shown by finish_figure ("click_curves__frep_<f_rep>Hz")
     """
-    panels = [("p_mean", r"mean click probability $\bar P$"),
+    panels = [("p_mean", r"mean click probability $\bar P_{click}$"),
               ("efficiency", r"pixel efficiency $\varepsilon$"),
               ("ratio", r"efficiency ratio $r$")]
 
@@ -899,13 +907,106 @@ def plot_click_curves(results, config, f_rep_Hz):
     axes[0].set_yscale("log")
     for ax, letter in zip(axes, "abc"):
         ax.set_title(f"({letter})")                         # panel labels, bold at the top left (style)
-    axes[0].legend(title=rf"$f_{{rep}}$ = {f_rep_Hz / 1e6:g} MHz" + "\nlines: ideal, markers: sweep")
+    axes[0].set_title(rf"$\mathbfit{{f}}_\mathbfit{{rep}}$ = {f_rep_Hz / 1e6:g} MHz", loc="center")   # row, centred above panel (a)
+    axes[0].legend(title="lines: ideal, markers: sweep")
     axes[-1].set_xscale("log")
     axes[-1].set_xlabel(r"mean number of photons per pulse $\bar n$")
     finish_figure(fig, config, f"click_curves__frep_{f_rep_Hz:g}Hz")
 
+def live_view(u, n_mean, f_rep_Hz, sweeps, parameters):
+    """Click probability, pixel efficiency and efficiency ratio along a time series u(t).
+
+    Quasi-static: P_click(t) = P_click(n u(t)) from the static sweep of one row,
+    epsilon(t) as in pixel_efficiency, r(t) = epsilon(t) / epsilon_static(n).
+
+    Parameters
+    ----------
+    u : array, normalised irradiance over time
+    n_mean : float, mean number of photons per pulse
+    f_rep_Hz : float, repetition rate: row of the map
+    sweeps : dict {f_rep_Hz: sweep} from static_sweeps
+    parameters : dict from case_parameters, for the averaged r from p(u)
+
+    Returns
+    -------
+    live : dict, arrays "p_click", "efficiency", "ratio" over time; numbers "n_mean", "f_rep_Hz",
+           "p_click_static", "efficiency_static", "ratio_min", "ratio_max",
+           "ratio_photon_weighted" (<u r>), "ratio_average" (from p(u))
+
+    Raises
+    ------
+    ValueError : if f_rep_Hz is not a row of the map
+    """
+    if f_rep_Hz not in sweeps:
+        raise ValueError(f"live_f_rep_Hz = {f_rep_Hz:g} is not a row of the map: {[f'{f:g}' for f in sweeps]}")
+    sweep = sweeps[f_rep_Hz]
+    p_dark = sweep["p_click"][0]                       # laser-off point
+
+    def measured(n):                                   # interpolated sweep of this row
+        return measured_click_probability(n, sweep)
+
+    p_click_static = float(measured(n_mean))           # no turbulence, at the mean flux
+    efficiency_static = pixel_efficiency(n_mean, p_click_static, p_dark)
+    p_click = measured(n_mean * u)                     # click probability at the momentary flux n u(t)
+    efficiency = pixel_efficiency(n_mean * u, p_click, p_dark)
+    ratio = efficiency / efficiency_static
+    p_average = scintillation_average(n_mean, parameters, measured)[0]   # averaged view at the same n, for comparison
+    live = {"n_mean": n_mean, "f_rep_Hz": f_rep_Hz, "p_click": p_click, "efficiency": efficiency, "ratio": ratio,
+            "p_click_static": p_click_static, "efficiency_static": efficiency_static,
+            "ratio_min": np.min(ratio), "ratio_max": np.max(ratio),
+            "ratio_photon_weighted": np.mean(u * ratio),
+            "ratio_average": pixel_efficiency(n_mean, p_average, p_dark) / efficiency_static}
+
+    return live
+
+def plot_live(u, live, name, config, duration_shown_s=1.0):
+    """Live view of one case: u(t), click probability P_click(t), efficiency and ratio.
+
+    Quasi-static: P_click(t) = P_click(n u(t)) from the static sweep; epsilon(t) on the left
+    axis of panel (c), r(t) = epsilon(t) / epsilon_static on the right axis (same curve).
+
+    Parameters
+    ----------
+    u : array, normalised irradiance over time
+    live : dict, live arrays of this case from the main script ("p_click", "efficiency", ...)
+    name : str, case name (colour, label and file name)
+    config : dict, settings (uses "sample_rate_Hz", "cases"; passed on to finish_figure)
+    duration_shown_s : float, length of the shown part [s] (default 2)
+
+    Returns
+    -------
+    None; the figure is saved and/or shown by finish_figure ("live__<case>__n_<n>__frep_<f_rep>Hz")
+    """
+    n_shown = int(round(duration_shown_s * config["sample_rate_Hz"]))
+    t_s = np.arange(n_shown) / config["sample_rate_Hz"]  # time axis [s]
+    color = fs.COLORS[list(config["cases"]).index(name)]  # fixed colour per case, as in the other figures
+
+    fig, axes = plt.subplots(3, 1, figsize=fs.figsize(1.0, aspect=0.8), sharex=True)
+    axes[0].plot(t_s, u[:n_shown], color=color)
+    axes[0].axhline(1.0, color=fs.GREY, linestyle="--")     # mean
+    axes[0].set_ylabel("norm. irradiance $u$")
+    axes[0].set_title(rf"{config['cases'][name]['label']},  $\mathbfit{{\bar n}}$ = {live['n_mean']:g},  $\mathbfit{{f}}_\mathbfit{{rep}}$ = {live['f_rep_Hz'] / 1e6:g} MHz",
+                      loc="center")                    # case and settings, centred above panel (a)
+
+    axes[1].plot(t_s, live["p_click"][:n_shown], color=color)
+    axes[1].axhline(live["p_click_static"], color=fs.GREY, linestyle="--")   # no turbulence
+    axes[1].set_ylabel("click prob. $P_{click}$")
+
+    axes[2].plot(t_s, live["efficiency"][:n_shown], color=color)
+    axes[2].axhline(live["efficiency_static"], color=fs.GREY, linestyle="--")   # no turbulence: r = 1
+    axes[2].set_ylabel(r"efficiency $\varepsilon$")
+    ax_ratio = axes[2].twinx()                                 # right axis: same curve divided by epsilon_static
+    ax_ratio.set_ylim(np.array(axes[2].get_ylim()) / live["efficiency_static"])
+    ax_ratio.grid(False)
+    ax_ratio.set_ylabel("eff. ratio $r$")
+
+    for ax, letter in zip(axes, "abc"):
+        ax.set_title(f"({letter})")                         # panel labels, bold at the top left (style)
+    axes[-1].set_xlabel("time [s]")
+    finish_figure(fig, config, f"live__{name}__n_{live['n_mean']:g}__frep_{live['f_rep_Hz']:g}Hz")
+
 # ---------------------------------------------------------------------------
-# Dynamic check
+# Export for the VOA (replay in px_sequence.py)
 # ---------------------------------------------------------------------------
 
 def relative_attenuation_dB(u):
@@ -926,13 +1027,28 @@ def relative_attenuation_dB(u):
 
     return delta_A_dB
 
-def dynamic_check_levels(parameters, n_levels):
-    """Attenuation levels of one case for the stepped dynamic check with the VOA.
+def export_sequence(u, delta_A_dB, name, config):
+    """Save one time series as CSV for the VOA: time, u and relative attenuation.
 
-    Not implemented yet: levels u_k from p(u), played stop-and-go as delta_A = -10 log10(u_k)
-    (relative_attenuation_dB).
+    Parameters
+    ----------
+    u : array, normalised irradiance over time
+    delta_A_dB : array (same shape), attenuation relative to the mean [dB]
+    name : str, case name (file name sequence_<name>.csv)
+    config : dict, settings (uses "sample_rate_Hz", "run_output_dir")
+
+    Returns
+    -------
+    None
     """
-    raise NotImplementedError("dynamic_check_levels: not implemented yet (lab step 5, CW51).")
+    t_s = np.arange(u.size) / config["sample_rate_Hz"]                    # time axis [s]
+    table = np.column_stack((t_s, u, delta_A_dB))                         # one row per sample
+
+    os.makedirs(config["run_output_dir"], exist_ok=True)
+    path = os.path.join(config["run_output_dir"], f"sequence_{name}.csv")
+    np.savetxt(path, table, delimiter=",", header="t_s,u,delta_A_dB", comments="", fmt="%.6g")
+
+    print(f"  Sequence saved: {os.path.basename(path)}")
 
 # ---------------------------------------------------------------------------
 # Main script
@@ -997,6 +1113,18 @@ if __name__ == "__main__":
             length_text = f"{fade['mean_length_s'] * 1e3:.2f}" if fade["number"] > 0 else "-"
             print(f"  {label:<15} {depth_dB:>3} dB {fade['fraction'] * 100:9.2f} {fade['number']:7d} {length_text:>17}")
             label = ""                                 # case name only in the first row
+
+    # attenuation of the VOA relative to the mean flux, per time series
+    print("\n=== Sequences for the VOA ===")
+    print(f"  {'case':<15} {'min [dB]':>8} {'max [dB]':>8} {'range [dB]':>10}")
+    delta_A_by_case = {}                               # {case name: delta_A(t)}
+    for name, u in series_by_case.items():
+        delta_A_dB = relative_attenuation_dB(u)
+        delta_A_by_case[name] = delta_A_dB
+        results[name].update({"delta_A_min_dB": np.min(delta_A_dB), "delta_A_max_dB": np.max(delta_A_dB)})
+        print(f"  {config['cases'][name]['label']:<15} {np.min(delta_A_dB):8.1f} {np.max(delta_A_dB):8.1f} "
+              f"{np.max(delta_A_dB) - np.min(delta_A_dB):10.1f}")
+    print("  (min: brightest moment, negative = less attenuation than at the mean flux; max: deepest fade)")
 
     # click curves: one static sweep per repetition rate (row of the map), weighted for every case
     sweeps = static_sweeps(config)                     # {f_rep_Hz: sweep}, measured or placeholder
@@ -1074,11 +1202,30 @@ if __name__ == "__main__":
     print("   P_out change: maximum over n and columns of |P_out under scintillation - P_out at the mean flux|;")
     print("   n ok: highest n with less than 1 % of the pulses above the highest sweep point)")
 
+    # live view: click probability, pixel efficiency and efficiency ratio along u(t), one row of the map
+    print(f"\n=== Live view, n = {config['live_n_mean']:g}, f_rep = {config['live_f_rep_Hz'] / 1e6:g} MHz ===")
+    print(f"  {'case':<15} {'P_click static':>14} {'min r(t)':>9} {'max r(t)':>9} {'<u r>':>7} {'r from p(u)':>12}")
+    live_by_case = {}                                  # {case name: live values}, for the figures
+    for name, u in series_by_case.items():
+        live = live_view(u, config["live_n_mean"], config["live_f_rep_Hz"], sweeps, parameters_by_case[name])
+        live_by_case[name] = live
+        results[name]["live"] = {key: value for key, value in live.items() if np.ndim(value) == 0}   # single numbers only, no arrays
+        print(f"  {config['cases'][name]['label']:<15} {live['p_click_static']:14.3f} {live['ratio_min']:9.3f} "
+              f"{live['ratio_max']:9.3f} {live['ratio_photon_weighted']:7.3f} {live['ratio_average']:12.3f}")
+    print("  (r(t) = epsilon(t) / epsilon without turbulence at the same n; <u r> = photon-weighted time mean,")
+    print("   should agree with r from p(u) within the statistics of the series)")
+
     # output files
     print("\n=== Output ===")
+    if config["save_sequences"]:
+        for name, delta_A_dB in delta_A_by_case.items():
+            export_sequence(series_by_case[name], delta_A_dB, name, config)
+
     save_results(results, config)
     plot_pdfs(series_by_case, parameters_by_case, config)
     plot_series(series_by_case, config)
     for f_rep_Hz, row_results in row_results_by_f_rep.items():
         plot_click_curves(row_results, config, f_rep_Hz)
+    for name, live in live_by_case.items():
+        plot_live(series_by_case[name], live, name, config)
     print()

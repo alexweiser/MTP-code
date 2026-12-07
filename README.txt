@@ -30,7 +30,12 @@ MTP-code/
   Single_Pixel/
     px_scintillation.py Synthetic scintillation seen by one SNSPD pixel (SQ1): p(u) and
                         time series per case; per repetition rate, mean click probability,
-                        pixel efficiency and slot errors (P_out, P_in) under scintillation.
+                        pixel efficiency and slot errors (P_out, P_in) under scintillation;
+                        live view along u(t); exports the time series for the VOA.
+    px_sequence.py      Slow-motion replay of one exported time series on the VOA (SQ1,
+                        dynamic check): bins u(t) into levels, attenuation per level
+                        (clipped to the VOA range), lab times; optionally plays them with
+                        the driver. Local only (git-ignored: contains lab network details).
   Drivers/              Instrument drivers (drv_<device>.py), not in this repository
                         (git-ignored: they contain lab network details). Lab scripts
                         (e.g. the VOA playback in Single_Pixel/) import them, so they
@@ -78,11 +83,23 @@ Usage
       Main settings: cases (distribution and sigma_R2 per case), f_c_Hz, duration_s,
       seed, pointing, sweep_dir (folder with P_click__frep_<f_rep>Hz.csv and
       P_out__frep_<f_rep>Hz.csv; None: placeholder detector). One run takes about 10 s.
-      Prints the cases, the checks of the time series and, per repetition rate, the mean
-      click probability, the change of P_out by scintillation and the range check. Saves
-      results.json and the figures pdf_cases, series_cases and click_curves__frep_<f_rep>Hz
-      to a new subfolder of Data/OUTPUT_px_scintillation/:
+      Prints the cases, the checks of the time series, the attenuation range per series
+      (VOA), per repetition rate the mean click probability, the change of P_out by
+      scintillation and the range check, and the live view at live_n_mean, live_f_rep_Hz.
+      Saves results.json, the figures pdf_cases, series_cases, click_curves__frep_<f_rep>Hz
+      and live__<case>__n_<n>__frep_<f_rep>Hz, and (save_sequences) sequence_<case>.csv
+      (t_s, u, delta_A_dB) to a new subfolder of Data/OUTPUT_px_scintillation/:
         Run__fc_<f_c>Hz__pointing_<on/off>__seed_<seed>__<date_time>/
+
+   d) Slow-motion replay on the VOA (SQ1, dynamic check)
+        python Single_Pixel/px_sequence.py
+      Reads sequence_<case>.csv from the newest px_scintillation run (or run_dir).
+      Main settings: case, t_start_s, duration_s, bin_s, A_mean_dB, voa, dwell_s, play.
+      Saves levels.csv (step, t_sim_s, t_lab_s, u, u_played, A_dB, clipped),
+      results.json and levels.png to a new subfolder of Data/OUTPUT_px_sequence/:
+        Run__<case>__bin_<bin>ms__dwell_<dwell>s__<date_time>/
+      With play = True (lab PC only, asks before it starts) it steps the VOA through the
+      levels and saves play_log.csv (step, t_lab_s, t_set_s, A_dB, A_read_dB, unix_time_s).
 
 
 Tests

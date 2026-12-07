@@ -66,6 +66,12 @@ stay as in the style: `\includegraphics{figures/efficiency_vs_mu}`.
   unit in square brackets, e.g. `"normalised irradiance $u$"`, `"time [s]"`,
   `r"mean number of photons per pulse $\bar n$"`, `r"height above ground [m]"`.
   Never only the symbol; short words are fine where space is tight.
+- Maths in bold titles: matplotlib does not make maths text bold together with the title,
+  and `\boldsymbol` is unreliable with the thesis font (n̄ and subscripts stay thin). Use `\mathbfit{}` for italic symbols
+  and `\mathbf{}` for upright parts (numbers, subscripts), e.g.
+  `rf"$\mathbfit{{\bar n}}$ = 2,  $\mathbfit{{f}}_\mathbfit{{rep}}$ = 1 MHz"` or
+  `rf"$\mathbfit{{D/r}}_\mathbf{{0}}$ = 8"` (double braces inside an f-string). Text and
+  numbers outside the `$...$` are bold anyway.
 - Images: `ax.grid(False)`. The default colormap is magma; for phase use `cmap="twilight"`.
 
 ## Font

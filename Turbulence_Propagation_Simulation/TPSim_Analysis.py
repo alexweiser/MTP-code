@@ -739,7 +739,7 @@ def plot_scintillation_convergence(traces, config):
         ax.xaxis.set_major_locator(plt.MaxNLocator(nbins=4, integer=True))
         ax.set_xlim(1, len(sigma_I2_m))
         ax.set_xlabel(r"number of realisations $M$")
-        ax.set_title(rf"$\boldsymbol{{D/r_0 = {D_over_r0:g}}}$")
+        ax.set_title(rf"$\mathbfit{{D/r}}_\mathbf{{0}}$ = {D_over_r0:g}")
 
     axes[0, 0].set_ylabel(r"pupil scintillation index $\sigma_I^2$")
     axes[0, 0].legend()
@@ -946,7 +946,7 @@ def plot_focal_scintillation_maps(scint_focal_maps, runs, config):
         ax.set_xlabel(r"position $x$ [$\lambda f / D$]")
         if i == 0:
             ax.set_ylabel(r"position $y$ [$\lambda f / D$]")
-        ax.set_title(rf"$\boldsymbol{{D/r_0 = {D_over_r0:g}}}$")
+        ax.set_title(rf"$\mathbfit{{D/r}}_\mathbf{{0}}$ = {D_over_r0:g}")
 
     fig.colorbar(im, ax=axes, label=r"focal scintillation index $\sigma_I^2$")
     finish_figure(fig, config, "focal_scintillation_maps")
@@ -1039,7 +1039,7 @@ def plot_irradiance_cdfs(cdfs, runs, config):
         if i == 0:
             ax.set_ylabel("cumulative probability (CDF)")
             ax.legend()
-        ax.set_title(rf"$\boldsymbol{{D/r_0 = {D_over_r0:g}}}$")
+        ax.set_title(rf"$\mathbfit{{D/r}}_\mathbf{{0}}$ = {D_over_r0:g}")
 
     finish_figure(fig, config, "focal_irradiance_cdfs")
 
@@ -1113,7 +1113,7 @@ def plot_example_realisations(examples, runs, config):
                           norm=LogNorm(vmin=1e-6, vmax=1))
         fig.colorbar(im, ax=ax[3], label=r"intensity $I / I_0(0)$" if last_column else "")
 
-        ax[0].set_title(rf"$\boldsymbol{{D/r_0 = {D_over_r0:g}}}$", loc="center", fontsize=10)
+        ax[0].set_title(rf"$\mathbfit{{D/r}}_\mathbf{{0}}$ = {D_over_r0:g}", loc="center", fontsize=10)
         for col in range(4):
             ax[col].grid(False)
         for col in [0, 1]:
