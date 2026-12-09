@@ -36,6 +36,14 @@ MTP-code/
                         dynamic check): bins u(t) into levels, attenuation per level
                         (clipped to the VOA range), lab times; optionally plays them with
                         the driver. Local only (git-ignored: contains lab network details).
+  Toolbox/              Functions used by several scripts
+    tb_SQ_drvUI.py      Reads the text files exported from the Single Quantum driver UI
+                        ("IV Curve" and "Counts"): read_sq (table and header info),
+                        count_stats (mean count rate of one channel, with errors), plot_sq
+                        (quick-look plot of one file).
+  other/
+    JGROA1_calibrationtable.py  Calibration of the JGR OA1 VOA from power-meter data:
+                        real vs set attenuation, polynomial fit on a 0.01 dB grid.
   Drivers/              Instrument drivers (drv_<device>.py), not in this repository
                         (git-ignored: they contain lab network details). Lab scripts
                         (e.g. the VOA playback in Single_Pixel/) import them, so they
@@ -100,6 +108,18 @@ Usage
         Run__<case>__bin_<bin>ms__dwell_<dwell>s__<date_time>/
       With play = True (lab PC only, asks before it starts) it steps the VOA through the
       levels and saves play_log.csv (step, t_lab_s, t_set_s, A_dB, A_read_dB, unix_time_s).
+
+   e) Quick look at a Single Quantum UI file
+        python Toolbox/tb_SQ_drvUI.py
+      Set the file in `path` at the bottom of the script. Prints the header info, the first
+      rows and the count rate of channel 7, and shows the plot. In other scripts, import it
+      (see the top of the file).
+
+   f) JGR OA1 calibration table
+        python other/JGROA1_calibrationtable.py
+      Reads the power-meter csv (set_atten_dB, P_W, std_W) given in `config` and saves
+      <name>__computed.csv and <name>__calibration.csv (A_set_dB, A_true_dB) to
+      Data/JGR_calibration/OUTPUT_jgr_calibration/.
 
 
 Tests
