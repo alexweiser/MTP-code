@@ -36,11 +36,15 @@ MTP-code/
                         dynamic check): bins u(t) into levels, attenuation per level
                         (clipped to the VOA range), lab times; optionally plays them with
                         the driver. Local only (git-ignored: contains lab network details).
+    rdpx_charCW.py      CW characterisation of one SNSPD pixel from Single Quantum UI files:
+                        efficiency vs bias current (Autebert 2020, Eq. 2) and recovery time
+                        from the count rate vs photon rate (Monte Carlo of Autebert 2020).
   Toolbox/              Functions used by several scripts
     tb_SQ_drvUI.py      Reads the text files exported from the Single Quantum driver UI
-                        ("IV Curve" and "Counts"): read_sq (table and header info),
-                        count_stats (mean count rate of one channel, with errors), plot_sq
-                        (quick-look plot of one file).
+                        ("IV Curve" and "Counts"): read_sq (table, header info, UI settings),
+                        count_stats (mean count rate of one channel, with errors), rates_Hz
+                        (count rate per row), pcr (photon count rate = light minus dark),
+                        plot_sq (quick-look plot of one file).
   other/
     JGROA1_calibrationtable.py  Calibration of the JGR OA1 VOA from power-meter data:
                         real vs set attenuation, polynomial fit on a 0.01 dB grid.
@@ -120,6 +124,16 @@ Usage
       Reads the power-meter csv (set_atten_dB, P_W, std_W) given in `config` and saves
       <name>__computed.csv and <name>__calibration.csv (A_set_dB, A_true_dB) to
       Data/JGR_calibration/OUTPUT_jgr_calibration/.
+
+   g) CW characterisation of a single pixel
+        python Single_Pixel/rdpx_charCW.py
+      Reads the bias sweeps (light and dark count rate), the attenuation sweep and the dark
+      count rate at I_b from raw_dir. Main settings: channel, I_b_uA, I_fit_max_uA, Phi0_Hz
+      (placeholder until the power calibration). One run takes about 20 s.
+      Prints the Eq. 2 fit (I0, dI, eta(I_b)/eta_max) and the recovery results (tau, t50,
+      relative efficiency at the highest count rate). Saves results.json, bias_sweep.pdf and
+      count_rate.pdf to a new subfolder of Data/rdpx_characterisation_CW/OUTPUT_rdpx_charCW/:
+        Run__<date_time>/
 
 
 Tests
